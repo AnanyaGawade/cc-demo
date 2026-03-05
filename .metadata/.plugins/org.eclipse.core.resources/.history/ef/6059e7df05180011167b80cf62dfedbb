@@ -1,0 +1,73 @@
+package com.example.lms.controller;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.lms.entity.Course;
+import com.example.lms.entity.Role;
+import com.example.lms.entity.User;
+import com.example.lms.repository.CourseRepository;
+import com.example.lms.repository.UserRepository;
+
+@RestController
+@RequestMapping("/api/student")
+public class StudentController {
+
+    private final UserRepository userRepository;
+
+    public StudentController(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    @GetMapping("/{id}/courses")
+    @Transactional // ensures lazy-loading works
+    public ResponseEntity<?> getStudentCourses(@PathVariable Long id) {
+        User student = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Student not found"));
+
+        if (student.getRole() != Role.STUDENT) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("User is not a student");
+        }
+
+        // force initialization
+        Set<Course> courses = student.getCourses();
+        courses.size(); // triggers lazy load
+
+        return ResponseEntity.ok(courses);
+    }
+
+    @PostMapping("/{id}/join-course")
+    @Transactional
+    public ResponseEntity<?> joinCourse(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        User student = userRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Student not found"));
+
+        if (student.getRole() != Role.STUDENT) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("User is not a student");
+        }
+
+        String code = body.get("code");
+
+        // use instance of CourseRepository, not class name
+        Course course = courseRepository.findByCode(code).get(); // or use .orElseThrow
+                .orElseThrow(() -> new RuntimeException("Course not found"));
+
+        student.getCourses().add(course);
+        userRepository.save(student);
+
+        return ResponseEntity.ok("Joined course successfully");
+    }
+}

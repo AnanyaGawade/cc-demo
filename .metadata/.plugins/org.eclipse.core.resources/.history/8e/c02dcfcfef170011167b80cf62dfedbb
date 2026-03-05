@@ -1,0 +1,35 @@
+package com.example.lms.service;
+
+import com.example.lms.entity.Submission;
+import com.example.lms.repository.SubmissionRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.io.File;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class AutoDeleteService {
+
+    private final SubmissionRepository repository;
+
+    @Scheduled(cron = "0 0 0 * * ?") // runs daily at midnight
+    public void deleteOldSubmissions() {
+
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(100);
+
+        List<Submission> oldSubmissions =
+                repository.findByUploadDateBefore(cutoff);
+
+        for (Submission submission : oldSubmissions) {
+
+            File file = new File(submission.getFilePath());
+            if (file.exists()) file.delete();
+
+            repository.delete(submission);
+        }
+    }
+}
