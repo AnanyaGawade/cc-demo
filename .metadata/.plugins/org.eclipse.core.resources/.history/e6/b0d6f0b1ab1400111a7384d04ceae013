@@ -1,0 +1,40 @@
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.lms.repository.CourseRepository;
+import com.example.lms.repository.UserRepository;
+
+@RestController
+@RequestMapping("/api/faculty")
+public class CourseController {
+
+    private final CourseRepository courseRepository;
+    private final UserRepository userRepository;
+
+    public CourseController(CourseRepository courseRepository,
+                             UserRepository userRepository) {
+        this.courseRepository = courseRepository;
+        this.userRepository = userRepository;
+    }
+
+    @GetMapping("/{facultyId}/courses")
+    public List<Course> getCourses(@PathVariable Long facultyId) {
+        User faculty = userRepository.findById(facultyId)
+                .orElseThrow(() -> new RuntimeException("Faculty not found"));
+
+        return courseRepository.findByFaculty(faculty);
+    }
+
+    @PostMapping("/{facultyId}/courses")
+    public Course createCourse(@PathVariable Long facultyId,
+                               @RequestBody Course course) {
+
+        User faculty = userRepository.findById(facultyId)
+                .orElseThrow(() -> new RuntimeException("Faculty not found"));
+
+        course.setFaculty(faculty);
+
+        return courseRepository.save(course);
+    }
+}

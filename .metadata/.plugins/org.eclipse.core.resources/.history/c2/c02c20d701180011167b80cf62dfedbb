@@ -1,0 +1,62 @@
+package com.example.lms.controller;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.lms.entity.Course;
+import com.example.lms.entity.User;
+import com.example.lms.repository.CourseRepository;
+import com.example.lms.repository.UserRepository;
+
+@RestController
+@RequestMapping("/api/student")
+public class StudentController {
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private CourseRepository courseRepository;
+
+    @PostMapping("/{userId}/join-course")
+    public ResponseEntity<?> joinCourse(
+            @PathVariable Long userId,
+            @RequestBody Map<String, String> payload) {
+
+        String code = payload.get("code");
+        if (code == null || code.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Course code is required"));
+        }
+
+        Optional<User> userOpt = userRepository.findByIdAndRole(userId, "STUDENT");
+        if (userOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Student not found"));
+        }
+        User student = userOpt.get();
+
+        Optional<Course> courseOpt = courseRepository.findByCode(code);
+        if (courseOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Course code not found"));
+        }
+        Course course = courseOpt.get();
+
+        // check if student already joined
+        if (student.getCourses().contains(course)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "Already enrolled in this course"));
+        }
+
+        // add course to student
+        student.getCourses().add(course);
+        userRepository.save(student); // save the mapping
+
+        return ResponseEntity.ok(Map.of("message", "Joined course successfully", "courseId", course.getId()));
+    }
+}
