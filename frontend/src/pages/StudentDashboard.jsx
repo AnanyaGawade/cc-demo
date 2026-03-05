@@ -7,119 +7,184 @@ function StudentDashboard() {
   const [classrooms, setClassrooms] = useState([]);
   const [selectedClassroom, setSelectedClassroom] = useState(null);
   const [activeTab, setActiveTab] = useState("stream");
-  const [joinCode, setJoinCode] = useState("");
 
   const [posts, setPosts] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [notes, setNotes] = useState([]);
 
-  const user = JSON.parse(localStorage.getItem("user"));
+  const [assignmentFiles, setAssignmentFiles] = useState({});
+  const [noteFile, setNoteFile] = useState(null);
 
-  // ✅ LOAD STUDENT CLASSROOMS
-  useEffect(() => {
+  const [joinCode, setJoinCode] = useState(""); // NEW: join classroom by code
+
+  const [user] = useState(() => JSON.parse(localStorage.getItem("user")));
+
+  // ======================
+  // LOAD STUDENT CLASSROOMS
+  // ======================
+  const loadClassrooms = () => {
     if (user) {
-      api.get(`/api/enrollments/student/${user.id}`)
+      api.get(`/api/student/${user.id}/courses`)
         .then(res => setClassrooms(res.data))
         .catch(err => console.log(err));
     }
+  };
+
+  useEffect(() => {
+    loadClassrooms();
   }, []);
 
-  // ✅ LOAD CLASSROOM DETAILS WHEN SELECTED
+  // ======================
+  // LOAD COURSE DETAILS
+  // ======================
   useEffect(() => {
-    if (selectedClassroom) {
-      api.get(`/api/posts/courses/${selectedClassroom.id}`)
-        .then(res => setPosts(res.data));
+    if (!selectedClassroom) return;
 
-      api.get(`/api/assignments/courses/${selectedClassroom.id}`)
-        .then(res => setAssignments(res.data));
+    const fetchDetails = async () => {
+      try {
+        const [postsRes, notesRes, assignmentsRes] = await Promise.all([
+          api.get(`/api/posts/courses/${selectedClassroom.id}`),
+          api.get(`/api/notes/courses/${selectedClassroom.id}`),
+          api.get(`/api/assignments/courses/${selectedClassroom.id}`)
+        ]);
 
-      api.get(`/api/notes/courses/${selectedClassroom.id}`)
-        .then(res => setNotes(res.data));
-    }
+        setPosts(postsRes.data);
+        setNotes(notesRes.data);
+        setAssignments(assignmentsRes.data);
+
+        // initialize assignment file uploads
+        const files = {};
+        assignmentsRes.data.forEach(a => { files[a.id] = null; });
+        setAssignmentFiles(files);
+
+      } catch (err) {
+        console.log(err);
+      }
+    };
+
+    fetchDetails();
   }, [selectedClassroom]);
 
-  // ✅ JOIN CLASSROOM
+  // ======================
+  // JOIN CLASSROOM
+  // ======================
   const handleJoinClassroom = async () => {
-    if (!joinCode) {
-      alert("Please enter classroom code");
+    if (!joinCode.trim()) {
+      alert("Enter a valid course code");
       return;
     }
-
     try {
-      await api.post("/api/enrollments/join", {
-        studentId: user.id,
-        code: joinCode
-      });
-
-      alert("Successfully joined class!");
-
-      // reload classrooms
-      const res = await api.get(`/api/enrollments/student/${user.id}`);
-      setClassrooms(res.data);
-
+      await api.post(`/api/student/${user.id}/join-course`, { code: joinCode.trim() });
+      alert("Joined classroom successfully!");
       setJoinCode("");
-      setView("classrooms");
-
-    } catch (error) {
-      alert("Invalid classroom code");
+      loadClassrooms(); // refresh classroom list
+    } catch (err) {
+      console.log(err);
+      alert(err.response?.data?.message || "Failed to join classroom");
     }
   };
 
-  // ✅ SUBMIT ASSIGNMENT
-  const handleSubmitAssignment = async (assignmentId) => {
-    const fileName = prompt("Enter assignment file name:");
+  // ======================
+  // FILE VALIDATION
+  // ======================
+  const isValidFile = (file) => {
+    const allowedExtensions = ["pdf", "doc", "docx", "ppt"];
+    const ext = file.name.split(".").pop().toLowerCase();
+    return allowedExtensions.includes(ext);
+  };
 
-    if (!fileName) return;
+  // ======================
+  // SUBMIT ASSIGNMENT
+  // ======================
+  const handleSubmitAssignment = async (assignmentId) => {
+    const file = assignmentFiles[assignmentId];
+    if (!file) { alert("Select a file to submit!"); return; }
+    if (!isValidFile(file)) { alert("Invalid file type!"); return; }
+
+    const formData = new FormData();
+    formData.append("file", file);
 
     try {
-      await api.post("/api/submissions", {
-        assignmentId: assignmentId,
-        studentId: user.id,
-        fileName: fileName
+      await api.post(`/api/assignments/${assignmentId}/submit`, formData, {
+        headers: { "Content-Type": "multipart/form-data" }
       });
-
       alert("Assignment submitted successfully!");
-
-      // reload assignments
-      const res = await api.get(
-        `/api/assignments/classroom/${selectedClassroom.id}`
-      );
-      setAssignments(res.data);
-
-    } catch (error) {
+      setAssignmentFiles({ ...assignmentFiles, [assignmentId]: null });
+    } catch (err) {
+      console.log(err);
       alert("Submission failed");
     }
   };
 
-  // ===============================
-  // VIEW 1 — CLASSROOM LIST
-  // ===============================
+  // ======================
+  // UPLOAD NOTE
+  // ======================
+  const handleUploadNote = async () => {
+    if (!noteFile) { alert("Select a file to upload!"); return; }
+    if (!isValidFile(noteFile)) { alert("Invalid file type!"); return; }
+
+    const formData = new FormData();
+    formData.append("file", noteFile);
+    formData.append("title", noteFile.name);
+
+    try {
+      const res = await api.post(`/api/notes/courses/${selectedClassroom.id}/upload`, formData, {
+        headers: { "Content-Type": "multipart/form-data" }
+      });
+      setNotes([res.data, ...notes]);
+      setNoteFile(null);
+      alert("Note uploaded successfully!");
+    } catch (err) {
+      console.log(err);
+      alert("Failed to upload note");
+    }
+  };
+
+  // ======================
+  // DOWNLOAD FILE
+  // ======================
+  const handleDownloadFile = async (fileId, fileName, type) => {
+    try {
+      const res = await api.get(`/${type}/download/${fileId}`, { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", fileName);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      console.log(err);
+      alert("Download failed");
+    }
+  };
+
+  // ======================
+  // VIEWS
+  // ======================
   if (view === "classrooms") {
     return (
       <div className="dashboard">
-        <SidebarStudent
-          setView={setView}
-          setSelectedClassroom={setSelectedClassroom}
-          setActiveTab={setActiveTab}
-        />
-
+        <SidebarStudent setView={setView} setSelectedClassroom={setSelectedClassroom} setActiveTab={setActiveTab} />
         <div className="content">
-          <h2>My Classes</h2>
+          <h2>My Classrooms</h2>
+
+          {/* JOIN CLASSROOM */}
+          <div className="join-classroom">
+            <input 
+              type="text" 
+              placeholder="Enter course code to join" 
+              value={joinCode} 
+              onChange={(e) => setJoinCode(e.target.value)} 
+            />
+            <button onClick={handleJoinClassroom}>Join Classroom</button>
+          </div>
 
           <div className="classrooms-grid">
             {classrooms.map(cls => (
-              <div
-                key={cls.id}
-                className="classroom-card"
-                onClick={() => {
-                  setSelectedClassroom(cls);
-                  setView("classroom");
-                  setActiveTab("stream");
-                }}
-              >
+              <div key={cls.id} className="classroom-card" onClick={() => { setSelectedClassroom(cls); setView("classroom"); setActiveTab("stream"); }}>
                 <h3>{cls.name}</h3>
-                <p><strong>Code:</strong> {cls.code}</p>
-                <p><strong>Faculty:</strong> {cls.facultyName}</p>
+                <p>Code: {cls.code}</p>
               </div>
             ))}
           </div>
@@ -128,122 +193,86 @@ function StudentDashboard() {
     );
   }
 
-  // ===============================
-  // VIEW 2 — JOIN CLASS
-  // ===============================
-  if (view === "join") {
-    return (
-      <div className="dashboard">
-        <SidebarStudent setView={setView} />
-
-        <div className="content">
-          <h2>Join a Class</h2>
-
-          <input
-            type="text"
-            placeholder="Enter class code"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-          />
-
-          <button onClick={handleJoinClassroom}>Join</button>
-          <button onClick={() => setView("classrooms")}>Cancel</button>
-        </div>
-      </div>
-    );
-  }
-
-  // ===============================
-  // VIEW 3 — CLASSROOM DETAILS
-  // ===============================
+  // Classroom view remains same
   if (view === "classroom" && selectedClassroom) {
     return (
       <div className="dashboard">
-        <SidebarStudent
-          setView={setView}
-          setSelectedClassroom={setSelectedClassroom}
-          setActiveTab={setActiveTab}
-        />
-
+        <SidebarStudent setView={setView} setSelectedClassroom={setSelectedClassroom} setActiveTab={setActiveTab} />
         <div className="content">
-          <button onClick={() => setView("classrooms")}>← Back</button>
-
+          <button onClick={() => setView("classrooms")}>← Back to Classrooms</button>
           <h2>{selectedClassroom.name}</h2>
-          <p>Code: {selectedClassroom.code}</p>
 
           <div className="classroom-tabs">
-            <button onClick={() => setActiveTab("stream")}>Stream</button>
-            <button onClick={() => setActiveTab("classwork")}>Classwork</button>
-            <button onClick={() => setActiveTab("notes")}>Notes</button>
-            <button onClick={() => setActiveTab("people")}>People</button>
-            <button onClick={() => setActiveTab("grades")}>Grades</button>
+            <button className={`tab ${activeTab === "stream" ? "active" : ""}`} onClick={() => setActiveTab("stream")}>Stream</button>
+            <button className={`tab ${activeTab === "notes" ? "active" : ""}`} onClick={() => setActiveTab("notes")}>Notes</button>
+            <button className={`tab ${activeTab === "assignments" ? "active" : ""}`} onClick={() => setActiveTab("assignments")}>Assignments</button>
+            <button className={`tab ${activeTab === "grades" ? "active" : ""}`} onClick={() => setActiveTab("grades")}>Grades</button>
           </div>
 
-          {/* STREAM */}
-          {activeTab === "stream" && (
-            <div>
-              {posts.map(post => (
-                <div key={post.id}>
-                  <h4>{post.title}</h4>
-                  <p>{post.content}</p>
-                  <small>{post.createdAt}</small>
-                </div>
-              ))}
+          {activeTab === "stream" && posts.map(post => (
+            <div key={post.id} className="post">
+              <h4>{post.title}</h4>
+              <span>{post.date}</span>
+              <p>{post.content}</p>
             </div>
-          )}
+          ))}
 
-          {/* CLASSWORK */}
-          {activeTab === "classwork" && (
-            <div>
-              {assignments.map(assignment => (
-                <div key={assignment.id}>
-                  <h4>{assignment.title}</h4>
-                  <p>{assignment.description}</p>
-                  <p>Due: {assignment.dueDate}</p>
-
-                  {!assignment.submitted && (
-                    <button
-                      onClick={() =>
-                        handleSubmitAssignment(assignment.id)
-                      }
-                    >
-                      Submit
-                    </button>
-                  )}
-
-                  {assignment.submitted && (
-                    <p>✓ Submitted</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* NOTES */}
           {activeTab === "notes" && (
-            <div>
+            <div className="tab-content">
+              <div className="upload-note">
+                <h4>Upload Notes</h4>
+                <input type="file" accept=".pdf,.doc,.docx,.ppt" onChange={(e) => setNoteFile(e.target.files[0])} />
+                <button onClick={handleUploadNote}>Upload Note</button>
+              </div>
               {notes.map(note => (
-                <div key={note.id}>
-                  <h4>{note.title}</h4>
-                  <p>{note.content}</p>
+                <div key={note.id} className="note-item">
+                  <h4>📄 {note.title}</h4>
+                  <p>{note.description || ""}</p>
+                  <button onClick={() => handleDownloadFile(note.id, note.title, "notes")}>Download</button>
                 </div>
               ))}
             </div>
           )}
 
-          {/* PEOPLE */}
-          {activeTab === "people" && (
-            <div>
-              <p>Faculty: {selectedClassroom.facultyName}</p>
+          {activeTab === "assignments" && (
+            <div className="tab-content">
+              {assignments.map(a => (
+                <div key={a.id} className="assignment-item">
+                  <h4>{a.title}</h4>
+                  <p>{a.description}</p>
+                  <span>Due: {a.dueDate}</span>
+                  <input type="file" accept=".pdf,.doc,.docx,.ppt" onChange={(e) => setAssignmentFiles({ ...assignmentFiles, [a.id]: e.target.files[0] })} />
+                  <button onClick={() => handleSubmitAssignment(a.id)}>Submit Assignment</button>
+                  {a.submittedFileName && <button onClick={() => handleDownloadFile(a.id, a.submittedFileName, "assignments")}>Download Submitted</button>}
+                </div>
+              ))}
             </div>
           )}
 
-          {/* GRADES */}
           {activeTab === "grades" && (
-            <div>
-              <p>Grades coming soon...</p>
+            <div className="tab-content">
+              <h3>Grades</h3>
+              <table className="grades-table">
+                <thead>
+                  <tr>
+                    <th>Assignment</th>
+                    <th>Grade</th>
+                    <th>Feedback</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {assignments.map(a => (
+                    <tr key={a.id}>
+                      <td>{a.title}</td>
+                      <td>{a.grade || "--"}</td>
+                      <td>{a.feedback || "--"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
+
         </div>
       </div>
     );

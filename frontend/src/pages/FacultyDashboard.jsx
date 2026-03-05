@@ -13,40 +13,52 @@ function FacultyDashboard() {
     section: "",
     room: ""
   });
+  const [posts, setPosts] = useState([]);
+  const [assignments, setAssignments] = useState([]);
+  const [notes, setNotes] = useState([]);
 
-  const user = JSON.parse(localStorage.getItem("user"));
+  const [newPost, setNewPost] = useState({ title: "", content: "" });
+  const [newAssignment, setNewAssignment] = useState({
+    title: "",
+    description: "",
+    dueDate: "",
+    file: null
+  });
+  const [newNote, setNewNote] = useState({
+    title: "",
+    file: null
+  });
 
-  // ✅ LOAD CLASSROOMS FROM BACKEND
+  const [user] = useState(() => JSON.parse(localStorage.getItem("user")));
+
   useEffect(() => {
     if (user) {
       api.get(`/api/faculty/${user.id}/courses`)
         .then(res => setClassrooms(res.data))
         .catch(err => console.log(err));
     }
-  }, [user]);
+  }, []);
 
+  const handleCreateCourse = async () => {
+    if (!newClassroom.name || !newClassroom.code) {
+      alert("Please fill in classroom name and code");
+      return;
+    }
 
-   const handleCreateCourse = async () => {
-  if (!newClassroom.name || !newClassroom.code) {
-    alert("Please fill in classroom name and code");
-    return;
-  }
+    try {
+      const response = await api.post(
+        `/api/faculty/${user.id}/courses`,
+        newClassroom
+      );
 
-  try {
-    const response = await api.post(
-      `/api/faculty/${user.id}/courses`,
-      newClassroom
-    );
-
-    setClassrooms([...classrooms, response.data]);
-    setNewClassroom({ name: "", code: "", section: "", room: "" });
-
-    alert("Course created successfully!");
-  } catch (error) {
-    console.log(error);
-    alert("Error creating classroom");
-  }
-};
+      setClassrooms([...classrooms, response.data]);
+      setNewClassroom({ name: "", code: "", section: "", room: "" });
+      alert("Course created successfully!");
+    } catch (error) {
+      console.log(error);
+      alert("Error creating classroom");
+    }
+  };
 
   const handlePostAnnouncement = () => {
     if (newPost.title || newPost.content) {
@@ -69,9 +81,10 @@ function FacultyDashboard() {
         ...newAssignment,
         submitted: 0,
         total: selectedClassroom?.students || 0,
-        submissions: []
+        submissions: [],
+        file: newAssignment.file
       }, ...assignments]);
-      setNewAssignment({ title: "", description: "", dueDate: "" });
+      setNewAssignment({ title: "", description: "", dueDate: "", file: null });
       alert("Assignment created and assigned to students!");
     } else {
       alert("Please fill in assignment title and due date");
@@ -79,21 +92,30 @@ function FacultyDashboard() {
   };
 
   const handleUploadNote = () => {
-    if (newNote.title && (newNote.content || newNote.fileName)) {
+    if (newNote.title && newNote.file) {
       setNotes([{
         id: notes.length + 1,
         title: newNote.title,
-        content: newNote.content,
-        fileName: newNote.fileName || "notes.pdf",
+        file: newNote.file,
         uploadedDate: new Date().toLocaleDateString()
       }, ...notes]);
-      setNewNote({ title: "", content: "", fileName: "" });
+      setNewNote({ title: "", file: null });
       alert("Notes uploaded successfully!");
     } else {
-      alert("Please fill in note title and add content or file");
+      alert("Please fill in note title and select a file");
     }
   };
 
+  const downloadFile = (file) => {
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // ----------- CLASSROOM VIEWS -----------
   if (view === "classrooms") {
     return (
       <div className="dashboard">
@@ -188,36 +210,15 @@ function FacultyDashboard() {
           </div>
 
           <div className="classroom-tabs">
-            <button 
-              className={`tab ${activeTab === "stream" ? "active" : ""}`}
-              onClick={() => setActiveTab("stream")}
-            >
-              Stream
-            </button>
-            <button 
-              className={`tab ${activeTab === "notes" ? "active" : ""}`}
-              onClick={() => setActiveTab("notes")}
-            >
-              Notes
-            </button>
-            <button 
-              className={`tab ${activeTab === "classwork" ? "active" : ""}`}
-              onClick={() => setActiveTab("classwork")}
-            >
-              Classwork
-            </button>
-            <button 
-              className={`tab ${activeTab === "people" ? "active" : ""}`}
-              onClick={() => setActiveTab("people")}
-            >
-              People
-            </button>
-            <button 
-              className={`tab ${activeTab === "grades" ? "active" : ""}`}
-              onClick={() => setActiveTab("grades")}
-            >
-              Grades
-            </button>
+            {["stream","notes","classwork","people","grades"].map(tab => (
+              <button 
+                key={tab}
+                className={`tab ${activeTab === tab ? "active" : ""}`}
+                onClick={() => setActiveTab(tab)}
+              >
+                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </button>
+            ))}
           </div>
 
           {activeTab === "stream" && (
@@ -257,21 +258,13 @@ function FacultyDashboard() {
                 <h3>Upload Study Notes</h3>
                 <input 
                   type="text" 
-                  placeholder="Note Title (e.g., Chapter 1 Notes)" 
+                  placeholder="Note Title" 
                   value={newNote.title}
                   onChange={(e) => setNewNote({...newNote, title: e.target.value})}
                 />
-                <textarea 
-                  placeholder="Note content or description..." 
-                  rows="4"
-                  value={newNote.content}
-                  onChange={(e) => setNewNote({...newNote, content: e.target.value})}
-                />
                 <input 
-                  type="text" 
-                  placeholder="File name (e.g., Chapter1.pdf)" 
-                  value={newNote.fileName}
-                  onChange={(e) => setNewNote({...newNote, fileName: e.target.value})}
+                  type="file"
+                  onChange={(e) => setNewNote({...newNote, file: e.target.files[0]})}
                 />
                 <button onClick={handleUploadNote}>Upload Notes</button>
               </div>
@@ -282,10 +275,9 @@ function FacultyDashboard() {
                     <h4>📄 {note.title}</h4>
                     <span className="note-date">{note.uploadedDate}</span>
                   </div>
-                  <p>{note.content}</p>
                   <div className="note-file">
-                    <span>📎 {note.fileName}</span>
-                    <button className="btn-small">Download</button>
+                    <span>📎 {note.file.name}</span>
+                    <button className="btn-small" onClick={() => downloadFile(note.file)}>Download</button>
                   </div>
                 </div>
               ))}
@@ -313,6 +305,10 @@ function FacultyDashboard() {
                   value={newAssignment.dueDate}
                   onChange={(e) => setNewAssignment({...newAssignment, dueDate: e.target.value})}
                 />
+                <input 
+                  type="file"
+                  onChange={(e) => setNewAssignment({...newAssignment, file: e.target.files[0]})}
+                />
                 <button onClick={handleAddAssignment}>Create Assignment</button>
               </div>
 
@@ -323,16 +319,12 @@ function FacultyDashboard() {
                     <span className="due-date">Due: {assignment.dueDate}</span>
                   </div>
                   <p>{assignment.description}</p>
-                  <div className="assignment-stats">
-                    <span className="stat-label">Submissions: {assignment.submitted} out of {assignment.total}</span>
-                    <div className="progress-bar">
-                      <div className="progress" style={{width: `${(assignment.submitted/assignment.total) * 100}%`}}></div>
+                  {assignment.file && (
+                    <div>
+                      <span>📎 {assignment.file.name}</span>
+                      <button className="btn-small" onClick={() => downloadFile(assignment.file)}>Download</button>
                     </div>
-                  </div>
-                  <div className="assignment-actions">
-                    <button className="btn-small">View Submissions</button>
-                    <button className="btn-small">Grade Assignment</button>
-                  </div>
+                  )}
                 </div>
               ))}
             </div>
